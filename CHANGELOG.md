@@ -4,6 +4,20 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.4.7 — 2026-12-19
+
+### Fixes
+
+- **on_call**: time each person's shift across all their entries at a level ([#3](https://github.com/lakinwecker/wokesy/pull/3)) ([95097d2](https://github.com/lakinwecker/wokesy/commit/95097d2210e930df8db7182f9e293f8bb2b9ff22))
+
+### Documentation
+
+- rewrite as short runbooks ([#4](https://github.com/lakinwecker/wokesy/pull/4)) ([272b7b6](https://github.com/lakinwecker/wokesy/commit/272b7b6c3a2a180a5c7eba9408d00b3be38c889c))
+
+### Tooling
+
+- **deploy**: deploy production 0.4.6 ([496af29](https://github.com/lakinwecker/wokesy/commit/496af291453c0cda287715a8167fdf0aed505757))
+
 ## v0.4.6 — 2026-11-21
 
 ### Tooling
