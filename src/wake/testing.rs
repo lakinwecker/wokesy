@@ -333,6 +333,7 @@ pub fn level(number: u32, schedules: &[ScheduleRef], people: &[UserRef]) -> Leve
         schedules: schedules.to_vec(),
         people: people.to_vec(),
         shifts: vec![],
+        next_shift_starts: None,
     }
 }
 

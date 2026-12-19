@@ -39,6 +39,7 @@ pub fn level(number: u32, shifts: &[Shift]) -> Level {
         schedules: vec![],
         people: vec![],
         shifts: shifts.to_vec(),
+        next_shift_starts: None,
     }
 }
 

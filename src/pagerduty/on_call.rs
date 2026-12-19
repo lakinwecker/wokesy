@@ -10,5 +10,6 @@ pub struct OnCall {
     pub level: EscalationLevel,
     pub schedule: Option<ScheduleId>,
     pub user: UserRef,
+    pub start: Option<OffsetDateTime>,
     pub end: Option<OffsetDateTime>,
 }

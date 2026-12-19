@@ -3,6 +3,7 @@ use time::macros::datetime;
 use super::*;
 use crate::on_call::testing::{policy_id, policy_name, schedule, user};
 
+const NOW: OffsetDateTime = datetime!(2026-11-14 16:00 UTC);
 const EVENING: OffsetDateTime = datetime!(2026-11-14 20:00 UTC);
 const MIDNIGHT: OffsetDateTime = datetime!(2026-11-15 00:00 UTC);
 
@@ -33,6 +34,7 @@ fn on_call(policy: &str, level: u32, user: UserRef, end: Option<OffsetDateTime>)
         level: EscalationLevel::new(level),
         schedule: None,
         user,
+        start: None,
         end,
     }
 }
@@ -58,7 +60,7 @@ fn backup() -> ScheduleRef {
 }
 
 fn roster_of(policies: Vec<EscalationPolicy>, oncalls: Vec<OnCall>) -> Roster {
-    Roster::new(policies, oncalls, &ChosenPolicies::default())
+    Roster::new(policies, oncalls, &ChosenPolicies::default(), NOW)
 }
 
 fn shifts_of(roster: &Roster, policy: usize, level: usize) -> Vec<Shift> {
@@ -92,6 +94,7 @@ fn only_policies_a_service_uses_are_in_the_roster() {
                         user: bob(),
                         ends: None
                     }],
+                    next_shift_starts: None,
                 }],
             }],
         }
@@ -113,6 +116,7 @@ fn with_policies_chosen_only_those_among_the_policies_in_use_are_in_the_roster()
             on_call("PUNUSED", 1, carol(), None),
         ],
         &ChosenPolicies::from("PUNUSED, PMODERA, PGONE01, PFISHNE"),
+        NOW,
     );
 
     let ids: Vec<&str> = roster
@@ -177,18 +181,21 @@ fn levels_follow_the_rules_in_order_and_are_numbered_from_one() {
                 schedules: vec![primary()],
                 people: vec![],
                 shifts: vec![],
+                next_shift_starts: None,
             },
             Level {
                 number: EscalationLevel::new(2),
                 schedules: vec![],
                 people: vec![],
                 shifts: vec![],
+                next_shift_starts: None,
             },
             Level {
                 number: EscalationLevel::new(3),
                 schedules: vec![backup(), primary()],
                 people: vec![carol(), alice()],
                 shifts: vec![],
+                next_shift_starts: None,
             },
         ]
     );

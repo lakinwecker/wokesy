@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 use time::OffsetDateTime;
 
@@ -29,6 +28,7 @@ pub struct Level {
     pub schedules: Vec<ScheduleRef>,
     pub people: Vec<UserRef>,
     pub shifts: Vec<Shift>,
+    pub next_shift_starts: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +37,13 @@ pub struct Shift {
     pub ends: Option<OffsetDateTime>,
 }
 
-type ShiftsByLevel = BTreeMap<(EscalationPolicyId, EscalationLevel), BTreeMap<UserId, Shift>>;
+type ShiftsByLevel = BTreeMap<(EscalationPolicyId, EscalationLevel), ShiftsAtLevel>;
+
+#[derive(Default)]
+struct ShiftsAtLevel {
+    on_call: BTreeMap<UserId, Shift>,
+    next_starts: Option<OffsetDateTime>,
+}
 
 impl Roster {
     /// ```
@@ -55,8 +61,8 @@ impl Roster {
     /// };
     /// let policies = || vec![policy("PANZZEQ", true), policy("PT20YPA", true), policy("PUNUSED", false)];
     ///
-    /// let every = Roster::new(policies(), vec![], &ChosenPolicies::default());
-    /// let chosen = Roster::new(policies(), vec![], &"PT20YPA, PUNUSED".into());
+    /// let every = Roster::new(policies(), vec![], &ChosenPolicies::default(), time::OffsetDateTime::now_utc());
+    /// let chosen = Roster::new(policies(), vec![], &"PT20YPA, PUNUSED".into(), time::OffsetDateTime::now_utc());
     ///
     /// assert_eq!(in_use(every), ["PANZZEQ", "PT20YPA"]);
     /// assert_eq!(in_use(chosen), ["PT20YPA"]);
@@ -66,8 +72,9 @@ impl Roster {
         policies: Vec<EscalationPolicy>,
         oncalls: Vec<OnCall>,
         chosen: &ChosenPolicies,
+        now: OffsetDateTime,
     ) -> Self {
-        let mut shifts = shifts_by_level(oncalls);
+        let mut shifts = shifts_by_level(oncalls, now);
         let mut policies: Vec<Policy> = policies
             .into_iter()
             .filter(|policy| policy.in_use && chosen.include(&policy.id))
@@ -98,6 +105,7 @@ impl Policy {
     ///     schedules: vec![],
     ///     people: vec![],
     ///     shifts: shifts.to_vec(),
+    ///     next_shift_starts: None,
     /// };
     /// let policy = |levels: Vec<Level>| Policy {
     ///     id: EscalationPolicyId::try_new("PANZZEQ").unwrap(),
@@ -124,7 +132,7 @@ impl Policy {
                 let on_call = shifts
                     .remove(&(policy.id.clone(), number))
                     .unwrap_or_default();
-                Level::of(number, rule, on_call.into_values().collect())
+                Level::of(number, rule, on_call)
             })
             .collect();
         Self {
@@ -136,7 +144,7 @@ impl Policy {
 }
 
 impl Level {
-    fn of(number: EscalationLevel, rule: EscalationRule, shifts: Vec<Shift>) -> Self {
+    fn of(number: EscalationLevel, rule: EscalationRule, shifts: ShiftsAtLevel) -> Self {
         let mut schedules = Vec::new();
         let mut people = Vec::new();
         for target in rule.targets {
@@ -149,14 +157,15 @@ impl Level {
             number,
             schedules,
             people,
-            shifts,
+            shifts: shifts.on_call.into_values().collect(),
+            next_shift_starts: shifts.next_starts,
         }
     }
 }
 
 impl Shift {
-    fn ends_later_than(&self, other: &Self) -> bool {
-        match (self.ends, other.ends) {
+    fn ends_later_than(&self, other_ends: Option<OffsetDateTime>) -> bool {
+        match (self.ends, other_ends) {
             (Some(ends), Some(other_ends)) => ends > other_ends,
             (None, Some(_)) => true,
             (_, None) => false,
@@ -164,7 +173,8 @@ impl Shift {
     }
 }
 
-fn shifts_by_level(oncalls: Vec<OnCall>) -> ShiftsByLevel {
+fn shifts_by_level(mut oncalls: Vec<OnCall>, now: OffsetDateTime) -> ShiftsByLevel {
+    oncalls.sort_by_key(|on_call| on_call.start);
     let mut shifts = ShiftsByLevel::new();
     for on_call in oncalls {
         let shift = Shift {
@@ -174,15 +184,13 @@ fn shifts_by_level(oncalls: Vec<OnCall>) -> ShiftsByLevel {
         let at_level = shifts
             .entry((on_call.escalation_policy, on_call.level))
             .or_default();
-        match at_level.entry(shift.user.id.clone()) {
-            Entry::Vacant(unlisted) => {
-                unlisted.insert(shift);
-            }
-            Entry::Occupied(mut listed) => {
-                if shift.ends_later_than(listed.get()) {
-                    listed.insert(shift);
-                }
-            }
+        if on_call.start > Some(now) {
+            at_level.next_starts = at_level.next_starts.or(on_call.start);
+        }
+        let listed = at_level.on_call.get(&shift.user.id);
+        let until = listed.map_or(Some(now), |listed| listed.ends);
+        if on_call.start <= until && shift.ends_later_than(until) {
+            at_level.on_call.insert(shift.user.id.clone(), shift);
         }
     }
     shifts

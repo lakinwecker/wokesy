@@ -1,15 +1,17 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use secrecy::SecretString;
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
 use tokio::task::JoinHandle;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::on_call::testing::{policy_id, policy_name, schedule, shift, user};
-use crate::on_call::{Level, Policy, Shift};
+use crate::on_call::testing::{directory, policy_id, policy_name, schedule, shift, user};
+use crate::on_call::{Level, Policy, Shift, on_call_now};
 use crate::pagerduty::EscalationLevel;
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -77,7 +79,7 @@ fn alice_until_the_evening() -> ResponseTemplate {
     on_call(&first_line(
         "PALICE1",
         "Alice Example",
-        "2026-11-14T20:00:00Z",
+        "2126-11-14T20:00:00Z",
     ))
 }
 
@@ -85,7 +87,7 @@ fn alice_until_midnight() -> ResponseTemplate {
     on_call(&first_line(
         "PALICE1",
         "Alice Example",
-        "2026-11-15T00:00:00Z",
+        "2126-11-15T00:00:00Z",
     ))
 }
 
@@ -93,7 +95,7 @@ fn bob_until_midnight() -> ResponseTemplate {
     on_call(&first_line(
         "PBOB001",
         "Bob Example",
-        "2026-11-15T00:00:00Z",
+        "2126-11-15T00:00:00Z",
     ))
 }
 
@@ -108,12 +110,14 @@ fn lichess_with_first(first: Shift) -> Roster {
                     schedules: vec![schedule("PI7DH85", "Primary rota")],
                     people: vec![],
                     shifts: vec![first],
+                    next_shift_starts: None,
                 },
                 Level {
                     number: EscalationLevel::new(2),
                     schedules: vec![],
                     people: vec![user("PCAROL1", "Carol Example")],
                     shifts: vec![shift(user("PCAROL1", "Carol Example"), None)],
+                    next_shift_starts: None,
                 },
             ],
         }],
@@ -123,21 +127,21 @@ fn lichess_with_first(first: Shift) -> Roster {
 fn with_alice_until_the_evening() -> Roster {
     lichess_with_first(shift(
         user("PALICE1", "Alice Example"),
-        Some(datetime!(2026-11-14 20:00 UTC)),
+        Some(datetime!(2126-11-14 20:00 UTC)),
     ))
 }
 
 fn with_alice_until_midnight() -> Roster {
     lichess_with_first(shift(
         user("PALICE1", "Alice Example"),
-        Some(datetime!(2026-11-15 00:00 UTC)),
+        Some(datetime!(2126-11-15 00:00 UTC)),
     ))
 }
 
 fn with_bob_until_midnight() -> Roster {
     lichess_with_first(shift(
         user("PBOB001", "Bob Example"),
-        Some(datetime!(2026-11-15 00:00 UTC)),
+        Some(datetime!(2126-11-15 00:00 UTC)),
     ))
 }
 
@@ -372,4 +376,67 @@ async fn pagerduty_is_read_again_at_once_when_a_refresh_is_asked_for() {
 
     assert_eq!(syncing.next_roster().await, with_bob_until_midnight());
     assert_eq!(syncing.reads_of(ONCALLS).await, 2);
+}
+
+#[tokio::test]
+async fn a_backup_is_alerted_first_until_an_earlier_level_takes_over_and_shifts_merge() {
+    let now = OffsetDateTime::now_utc().truncate_to_second();
+    let at = |h| (now + time::Duration::hours(h)).format(&Rfc3339).unwrap();
+    let on_call = |level: u32, schedule: &str, (id, name): (&str, &str), from: i64, to: i64| {
+        json!({
+            "escalation_policy": { "id": "PLICHES", "type": "escalation_policy_reference" },
+            "escalation_level": level,
+            "schedule": { "id": schedule, "type": "schedule_reference" },
+            "user": { "id": id, "type": "user_reference", "summary": name },
+            "start": at(from),
+            "end": at(to),
+        })
+    };
+    let (alice, carol) = (("PALICE1", "Alice Example"), ("PCAROL1", "Carol Example"));
+    let policies = ok(json!({
+        "escalation_policies": [{
+            "id": "PLICHES",
+            "name": "Lichess",
+            "escalation_rules": [{ "targets": [] }, { "targets": [] }, { "targets": [] }],
+            "services": [{ "id": "PIJ90N7", "type": "service_reference" }],
+        }],
+        "more": false,
+    }));
+    let oncalls = ok(json!({
+        "oncalls": [
+            on_call(2, "PI7DH87", alice, 20, 32),
+            on_call(2, "PI7DH85", alice, 8, 20),
+            on_call(3, "PI7DH87", carol, 24, 72),
+            on_call(3, "PI7DH86", carol, -2, 24),
+            on_call(3, "PI7DH86", carol, 96, 120),
+        ],
+        "more": false,
+    }));
+    let mut syncing = Syncing::start(&[policies], &[oncalls], RARELY).await;
+
+    assert_eq!(
+        on_call_now(&syncing.next_roster().await, &directory(&[]), now),
+        format!(
+            "\
+:pager: **On call now:** Carol Example for 8 hours
+
+```spoiler schedule
+**Lichess · Level 1**
+- nobody
+
+**Lichess · Level 2**
+- nobody
+
+**Lichess · Level 3**
+- Carol Example until <time:{}>
+```",
+            at(72)
+        )
+    );
+    let requests = syncing.pagerduty.received_requests().await.unwrap();
+    let read = requests.iter().find(|read| read.url.path() == ONCALLS);
+    let query: HashMap<_, _> = read.unwrap().url.query_pairs().collect();
+    let moment = |name: &str| OffsetDateTime::parse(&query[name], &Rfc3339).unwrap();
+    assert!((now..now + time::Duration::MINUTE).contains(&moment("since")));
+    assert_eq!(moment("until") - moment("since"), time::Duration::WEEK);
 }

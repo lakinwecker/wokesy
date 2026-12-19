@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 
 use super::asked::Asked;
 use super::changes::Change;
-use super::roster::{Policy, Roster, Shift};
+use super::roster::{Roster, Shift};
 use crate::chat::{ChatUserId, MessageLink, in_one_unit, silenced, time_tag};
 use crate::pagerduty::{EscalationLevel, EscalationPolicyName, ScheduleName, UserRef};
 use crate::people::{Directory, Name};
@@ -98,7 +98,7 @@ fn bold(name: &str) -> String {
 /// use wokesy::on_call::{ChosenPolicies, Roster, on_call_now};
 /// use wokesy::people::{Directory, Links};
 ///
-/// let nobody_to_call = Roster::new(vec![], vec![], &ChosenPolicies::default());
+/// let nobody_to_call = Roster::new(vec![], vec![], &ChosenPolicies::default(), OffsetDateTime::now_utc());
 /// let directory = Directory::matching(&[], &[], &Links::default());
 ///
 /// assert_eq!(
@@ -202,11 +202,18 @@ fn asked_in_messages<'a>(changes: &[Change<'a>], asked: &'a [Asked]) -> Vec<&'a 
 }
 
 fn alerted_first(roster: &Roster, directory: &Directory, now: OffsetDateTime) -> String {
-    let mut alerted: Vec<&Shift> = Vec::new();
-    let first_lines = roster.policies.iter().filter_map(Policy::alerted_first);
-    for shift in first_lines.flat_map(|level| &level.shifts) {
-        if alerted.iter().all(|listed| listed.user.id != shift.user.id) {
-            alerted.push(shift);
+    let mut alerted: Vec<Shift> = Vec::new();
+    for policy in &roster.policies {
+        let levels = policy.levels.iter();
+        let skipped = levels.take_while(|level| level.shifts.is_empty());
+        let taken_over = skipped.filter_map(|level| level.next_shift_starts).min();
+        let first_line = policy.alerted_first().into_iter();
+        for shift in first_line.flat_map(|level| &level.shifts) {
+            if alerted.iter().all(|listed| listed.user.id != shift.user.id) {
+                let mut shift = shift.clone();
+                shift.ends = shift.ends.into_iter().chain(taken_over).min();
+                alerted.push(shift);
+            }
         }
     }
     if alerted.is_empty() {

@@ -17,6 +17,7 @@ use crate::people::{Email, Name};
 use crate::testing::Logs;
 
 const SHIFT_BASED: &str = "This is a shift-based schedule. Use the v3 Schedules API to access it.";
+const NOW: OffsetDateTime = datetime!(2026-11-14 17:00:00.75 +1);
 
 fn api_at(base_url: &str) -> Api {
     let config = Config {
@@ -129,7 +130,7 @@ async fn every_request_carries_the_token_and_asks_for_version_2() {
     api.abilities().await.unwrap();
     api.users().await.unwrap();
     api.escalation_policies().await.unwrap();
-    api.oncalls().await.unwrap();
+    api.oncalls(start, end).await.unwrap();
     api.create_schedule_override(&rota, &user_id("PEYSGVF"), start, end)
         .await
         .unwrap();
@@ -307,9 +308,9 @@ async fn a_shift_based_schedule_is_a_schedule_target_like_a_layer_based_one() {
 #[tokio::test]
 async fn an_on_call_entry_without_a_schedule_or_an_end_is_a_directly_targeted_person() {
     let request = get("/oncalls")
-        .and(query_param("earliest", "true"))
-        .and(query_param_is_missing("since"))
-        .and(query_param_is_missing("until"))
+        .and(query_param("since", "2026-11-14T16:00:00Z"))
+        .and(query_param("until", "2026-11-21T16:00:00Z"))
+        .and(query_param_is_missing("earliest"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "oncalls": [
                 {
@@ -335,13 +336,14 @@ async fn an_on_call_entry_without_a_schedule_or_an_end_is_a_directly_targeted_pe
     let engineering = EscalationPolicyId::try_new("PT20YPA").unwrap();
 
     assert_eq!(
-        api.oncalls().await.unwrap(),
+        api.oncalls(NOW, NOW + time::Duration::WEEK).await.unwrap(),
         [
             OnCall {
                 escalation_policy: engineering.clone(),
                 level: EscalationLevel::new(2),
                 schedule: Some(schedule_id("PI7DH85")),
                 user: user("PXPGF42", "Earline Greenholt"),
+                start: Some(datetime!(2015-03-06 15:28:51 -5)),
                 end: Some(datetime!(2015-03-07 15:28:51 -5)),
             },
             OnCall {
@@ -349,6 +351,7 @@ async fn an_on_call_entry_without_a_schedule_or_an_end_is_a_directly_targeted_pe
                 level: EscalationLevel::new(1),
                 schedule: None,
                 user: user("PEYSGVF", "PagerDuty Admin"),
+                start: None,
                 end: None,
             },
         ]
@@ -416,7 +419,7 @@ async fn an_on_call_entry_without_a_user_is_skipped_and_the_others_are_read() {
     })));
     let (_server, api) = pagerduty_answering(request).await;
 
-    let oncalls = api.oncalls().await.unwrap();
+    let oncalls = api.oncalls(NOW, NOW).await.unwrap();
 
     let logged = logs.text();
     assert_eq!(
@@ -426,6 +429,7 @@ async fn an_on_call_entry_without_a_user_is_skipped_and_the_others_are_read() {
             level: EscalationLevel::new(2),
             schedule: None,
             user: user("PEYSGVF", "PagerDuty Admin"),
+            start: None,
             end: None,
         }]
     );
@@ -930,7 +934,7 @@ async fn a_failing_answer_of_another_shape_is_a_rejection_carrying_the_reason_ph
     let (_server, api) = pagerduty_answering(answer).await;
 
     assert!(matches!(
-        api.oncalls().await,
+        api.oncalls(NOW, NOW).await,
         Err(ApiError::Rejected { status: StatusCode::BAD_GATEWAY, reason }) if reason == "Bad Gateway"
     ));
 }
