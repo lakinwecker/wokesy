@@ -1,41 +1,36 @@
 # Development
 
-Read [AGENTS.md](../AGENTS.md) before you change the code. It has the rules for the code, all the project commands, and the release steps.
-
-## Run it on your machine
-
-You need [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/) 2.4 or later. devenv installs Rust and the project's own commands, such as `run-on-zulip`.
-
-Wokesy run this way talks to the real PagerDuty account and the real Zulip organization that you give it. `wake me` makes real overrides and custom shifts, and `page` alerts real people.
-
-Open a shell in the project:
+Install [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/) 2.4 or later. Read [AGENTS.md](../AGENTS.md) before you change the code.
 
 ```sh
 devenv shell
+bacon           # cargo check on every save; c for clippy, t for tests
+devenv test     # fmt, clippy, tests, doc tests, and test-manifests, as CI runs them
 ```
 
-Run wokesy:
+The tests need no PagerDuty or Zulip account.
+
+## Run it against real Zulip and PagerDuty
+
+`page` alerts real people, and `wake me` changes real schedules.
 
 ```sh
-run-on-zulip
+run-on-zulip            # asks for the required secrets on the first run
+secretspec set <NAME>   # sets an optional one, such as WOKESY_WAKE__SCHEDULES
 ```
 
-On the first run, `run-on-zulip` asks you for the secrets that wokesy cannot start without: the Zulip URL, the bot's email address and API key, the PagerDuty key, and the announcements channel. secretspec, a secrets tool that comes with devenv, saves them outside the repository. It does not ask for the optional ones. To set one of those, for example the routing key for `page`:
+## Build the image
 
 ```sh
-secretspec set WOKESY_PAGERDUTY__EVENTS__ROUTING_KEY
+nix build .#container
+docker load < result
 ```
 
-[Settings](settings.md) has every variable. In this shell the log is written for people to read, not as JSON.
+## Update nixpkgs and Rust
 
-To stop it, press Ctrl-C. Wokesy stops reading messages, finishes the command it is working on, and exits.
-
-## Tests
-
-To check the formatting and the lint rules, and to run the tests of the code and of the Kubernetes resources:
+`flake.lock` and `devenv.lock` must pin the same nixpkgs and rust-overlay:
 
 ```sh
-devenv test
+nix flake update nixpkgs rust-overlay
+devenv update nixpkgs rust-overlay
 ```
-
-The tests need no PagerDuty account and no Zulip organization. They run wokesy against small local servers that answer as PagerDuty and Zulip do.
