@@ -1,12 +1,11 @@
 use serde::Deserialize;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::pagerduty::{EscalationLevel, EscalationPolicyId, OnCall, ScheduleId, UserId, UserRef};
 use crate::people::Name;
 
-use super::{Api, ApiError, Entry, Reference, id_of_its};
-
-const ONLY_THE_EARLIEST: [(&str, &str); 1] = [("earliest", "true")];
+use super::{Api, ApiError, Entry, Reference, id_of_its, whole_seconds_in_utc};
 
 #[derive(Deserialize)]
 struct OnCallsAnswer {
@@ -19,6 +18,8 @@ struct OnCallAnswer {
     escalation_level: EscalationLevel,
     schedule: Option<Reference<ScheduleId>>,
     user: UserAnswer,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    start: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     end: Option<OffsetDateTime>,
 }
@@ -39,14 +40,23 @@ impl From<OnCallAnswer> for OnCall {
                 id: answer.user.id,
                 name: answer.user.summary,
             },
+            start: answer.start,
             end: answer.end,
         }
     }
 }
 
 impl Api {
-    pub async fn oncalls(&self) -> Result<Vec<OnCall>, ApiError> {
-        let pages: Vec<OnCallsAnswer> = self.every_page(&["oncalls"], &ONLY_THE_EARLIEST).await?;
+    pub async fn oncalls(
+        &self,
+        since: OffsetDateTime,
+        until: OffsetDateTime,
+    ) -> Result<Vec<OnCall>, ApiError> {
+        let (since, until) = (whole_seconds_in_utc(since), whole_seconds_in_utc(until));
+        let since = since.format(&Rfc3339).unwrap_or_default();
+        let until = until.format(&Rfc3339).unwrap_or_default();
+        let window = [("since", since.as_str()), ("until", until.as_str())];
+        let pages: Vec<OnCallsAnswer> = self.every_page(&["oncalls"], &window).await?;
         Ok(pages
             .into_iter()
             .flat_map(|page| page.oncalls)

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use time::{Duration, OffsetDateTime};
 use tokio::sync::{Notify, watch};
 use tokio::time::MissedTickBehavior;
 
@@ -34,14 +35,17 @@ async fn read(
     pagerduty: &pagerduty::Api,
     chosen: &ChosenPolicies,
 ) -> Result<Roster, pagerduty::ApiError> {
-    let (policies, oncalls) =
-        tokio::try_join!(pagerduty.escalation_policies(), pagerduty.oncalls())?;
+    let now = OffsetDateTime::now_utc();
+    let (policies, oncalls) = tokio::try_join!(
+        pagerduty.escalation_policies(),
+        pagerduty.oncalls(now, now + Duration::WEEK)
+    )?;
     tracing::debug!(
         policies = policies.len(),
         oncalls = oncalls.len(),
         "read the escalation policies and who is on call"
     );
-    Ok(Roster::new(policies, oncalls, chosen))
+    Ok(Roster::new(policies, oncalls, chosen, now))
 }
 
 fn publish(roster: &watch::Sender<Option<Roster>>, read: Roster) {
